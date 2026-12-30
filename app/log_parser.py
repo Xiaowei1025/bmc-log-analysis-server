@@ -9,13 +9,17 @@ from pathlib import Path
 MAX_EXTRACTED_BYTES = 500 * 1024 * 1024
 
 
+class LogFiles(dict):
+    incomplete = False
+
+
 def _safe_text(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
 
 
 def read_log_bundle(path: Path) -> dict[str, str]:
     """Returns text files from a plain log, zip, tar(.gz), or gz file. Never extracts to disk."""
-    result, used = {}, 0
+    result, used = LogFiles(), 0
 
     def add(name: str, content: bytes):
         nonlocal used
@@ -36,7 +40,11 @@ def read_log_bundle(path: Path) -> dict[str, str]:
         # characters.
         if content and content.count(b"\x00") * 100 > len(content):
             return
-        if used >= MAX_EXTRACTED_BYTES or len(content) > 20 * 1024 * 1024:
+        if used + len(content) > MAX_EXTRACTED_BYTES or len(content) > 20 * 1024 * 1024:
+            result.incomplete = True
+            return
+        if name in result:
+            result.incomplete = True
             return
         used += len(content)
         result[name] = _safe_text(content)
@@ -44,14 +52,20 @@ def read_log_bundle(path: Path) -> dict[str, str]:
     if zipfile.is_zipfile(path):
         with zipfile.ZipFile(path) as archive:
             for info in archive.infolist():
-                if info.is_dir() or info.file_size > 20 * 1024 * 1024:
+                if info.is_dir():
+                    continue
+                if info.file_size > 20 * 1024 * 1024:
+                    result.incomplete = True
                     continue
                 add(info.filename, archive.read(info))
         return result
     if tarfile.is_tarfile(path):
         with tarfile.open(path) as archive:
             for member in archive.getmembers():
-                if not member.isfile() or member.size > 20 * 1024 * 1024:
+                if not member.isfile():
+                    continue
+                if member.size > 20 * 1024 * 1024:
+                    result.incomplete = True
                     continue
                 stream = archive.extractfile(member)
                 if stream:
@@ -61,7 +75,9 @@ def read_log_bundle(path: Path) -> dict[str, str]:
         with gzip.open(path, "rb") as source:
             add(path.stem, source.read(20 * 1024 * 1024 + 1))
         return result
-    add(path.name, path.read_bytes()[:20 * 1024 * 1024])
+    with path.open("rb") as source:
+        result.incomplete = path.stat().st_size > 20 * 1024 * 1024
+        add(path.name, source.read(20 * 1024 * 1024))
     return result
 
 

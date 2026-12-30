@@ -44,14 +44,14 @@ class AdminManagementTests(unittest.TestCase):
         row = self.db.execute("SELECT * FROM users WHERE id=?", (self.super_id,)).fetchone()
         self.assertTrue(main.is_super_admin_user(row))
         second = self.db.execute("SELECT * FROM users WHERE id=?", (self.second_super_id,)).fetchone()
-        self.assertTrue(main.is_super_admin_user(second))
+        self.assertFalse(main.is_super_admin_user(second))
         with patch.dict(
             "os.environ",
             {"OAUTH_SUPER_ADMIN_EMPLOYEE_IDS": "", "OIDC_SUPER_ADMIN_EMPLOYEE_IDS": ""},
             clear=False,
         ):
             self.assertEqual(
-                {"j00983211", "j00456121"},
+                {"j00983211"},
                 main.configured_super_admin_employee_ids(),
             )
 

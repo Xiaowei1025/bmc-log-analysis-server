@@ -139,7 +139,7 @@ class AccessControlTests(unittest.TestCase):
             main.download_case_import(make_request(self.other_id), self.import_id)
         self.assertEqual(403, context.exception.status_code)
 
-    def test_feature_review_requires_owner_reviewer_or_admin(self):
+    def test_feature_review_requires_admin(self):
         with self.assertRaises(HTTPException) as context:
             main.update_feature_review(
                 make_request(self.other_id), self.feature_id, self.report_id, decision="confirmed"
@@ -147,7 +147,7 @@ class AccessControlTests(unittest.TestCase):
         self.assertEqual(403, context.exception.status_code)
 
         response = main.update_feature_review(
-            make_request(self.reviewer_id), self.feature_id, self.report_id, decision="confirmed", note="证据充分"
+            make_request(self.admin_id), self.feature_id, self.report_id, decision="confirmed", note="证据充分"
         )
         self.assertEqual(303, response.status_code)
         review = self.db.execute(
@@ -155,7 +155,7 @@ class AccessControlTests(unittest.TestCase):
             (self.feature_id, self.report_id),
         ).fetchone()
         self.assertEqual("confirmed", review["status"])
-        self.assertEqual(self.reviewer_id, review["reviewed_by"])
+        self.assertEqual(self.admin_id, review["reviewed_by"])
         self.assertEqual("证据充分", review["note"])
 
     def test_csrf_middleware_rejects_missing_or_invalid_token(self):

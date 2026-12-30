@@ -72,7 +72,7 @@ class OAuth2AuthTests(unittest.TestCase):
             self.assertEqual(UNIPORTAL_TOKEN_URL, settings.token_url)
             self.assertEqual(UNIPORTAL_USERINFO_URL, settings.userinfo_url)
             self.assertEqual("https://maintain.example.test/authorize", settings.redirect_uri)
-            self.assertEqual(("j00983211", "j00456121"), settings.super_admin_employee_ids)
+            self.assertEqual(("j00983211",), settings.super_admin_employee_ids)
             url = OAuth2Client(settings).authorization_url(state="state", code_challenge="challenge")
             self.assertEqual("uniportal.huawei.com", urllib.parse.urlsplit(url).hostname)
             self.assertEqual("/saaslogin1/oauth2/authorize", urllib.parse.urlsplit(url).path)

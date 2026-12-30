@@ -2,6 +2,38 @@
 
 ## 当前状态
 
+### 0.9.23-local 工作台液态玻璃
+
+base.html 引入 material.css 和实验页共用的 glass.js。右上角 ◈ 调节六项参数、跟随光源、关闭或重置。偏好保存在浏览器 bmcMaterial，独立于实验页 glassLab。WebGL 仅采样绘制的背景，不采集页面文字或日志。未启用 WebGL 时使用 CSS。部署同步更新静态文件，不要剔除 glass.js。旧版独立实验页说明仅适用于此前版本。
+
+### 独立玻璃实验页
+
+用户选定实验页默认和重置参数为通透度 85、模糊 9、折射 67、厚度 37、高光 48、色散 22，晨曦紫背景，光源跟随。已保存偏好优先。
+
+本地 /static/glass.html 和 glass.js 仅绘制模拟背景，不连接业务数据。WebGL 着色器为独立实现，参数存于浏览器 glassLab，未应用到工作台。静态目录无登录限制，内网不需要体验页时可排除这两个文件。正式接入前需另测动态 DOM 背景采样、文字可读性和 GPU 开销。
+
+### 0.9.22-local 登录导航
+
+未登录的 HTML 页面 GET 遇到“请先登录”时跳转 /login。会话保留最近一次目标，本地和 OAuth 登录后回跳。接口、下载、流和写操作保留 401。内网合并后复测 UniPortal 回跳。
+
+### 0.9.21-local 共享文档工具栏
+
+- 案例和工具说明沿用 Markdown 存储。base.html 加载 document-bar.js 与 document-bar.css，复用现有编辑器，保留图片缩放和预览。未引入外部 CDN。app/static/vendor 包含 @github/markdown-toolbar-element 2.2.3 原版 dist/index.js、lucide-static 0.468.0 部分 SVG 和对应许可证，交付时一并保留。
+- Chrome 验证两个新建页富文本选区加粗、切换 Markdown、Markdown 加粗及二级标题。上线需复测内网静态文件 MIME、图片往返、草稿、全屏和 Edge。未实现 Word 版式保真。撤销和重做依赖浏览器编辑历史。
+
+### 0.9.20-local 社区共建，仅更新本地
+
+- 内网已有统一认证和内部模型，合并时保留适配代码。先备份数据库和附件，核对环境 OAUTH_SUPER_ADMIN_EMPLOYEE_IDS=j00983211（覆盖旧双工号配置），确认实际 OAuth 工号映射及 OAUTH_SYNC_ROLES、管理员组策略。默认只认该统一登录工号为最高管理员，不提升同名本地账号。旧管理员不自动降级。由最高管理员在应用管理核查名单、增减管理员。以下旧版双最高管理员说明已被取代。
+- init_db 新增 feature_proposals 和 case_comments。所有网页新增特征先排队，管理员在 /proposals 审核，允许管理员审核自己提交的规则。批准原子写入正式库，保留原作者。退回需说明原因，作者可修改再提交。旧规则不迁移，正式编辑、删除、重查和证据确认限定管理员。管理员编辑直接生效。旧版应用绕过审批，升级时不要混跑。
+- 验收用两账号检查提交、退回、重提、通过、重复审批、普通作者无权修改、日志命中及案例留言。报告与讨论团队可见，先脱敏。Word/PPT 拖放为单文档导入，旧格式需要 LibreOffice。浏览器拖放及内网身份尚需实测。
+
+### 0.9.19-local 本地迭代，未部署
+
+- 案例详情可提炼特征，带入标题、摘要、原文和关联选择，人工填写条件并保存。正则先编译。批量上传逐包提交，超限包单独提示。部分读取在结果、详情和 HTML 提醒，无文本按失败处理。工具列表累计各版下载，附件不存在不计数。
+- GET /healthz 检查 analyses 可读与上传根目录权限。Compose 注入 .env，升级前检查其中所有变量及生产登录方式。发布包额外排除 .git、output 和 deliverables。
+- 默认路径离线备份。停 Web、timer、在跑的调度任务及所有写入者，确认未自定义 DATABASE_PATH。使用受控加密存储，在工程外选择不存在的新目录，执行 python -m scripts.snapshot backup-offline /mnt/backup/bmc-001，然后 python -m scripts.snapshot verify /mnt/backup/bmc-001。失败目录不可用于恢复。成功后恢复服务。另行保管配置和密钥。校验包含 SHA256、SQLite 完整性、外键及附件引用，不提供加密或防篡改签名。恢复演练在隔离机相同绝对工程路径、空目录还原 data 和 uploads，配置同版程序及独立测试配置，抽检下载和 HTML 导出。未实测生产恢复。
+- 对照 GitHub logpai/Drain3 用于候选模板，SigmaHQ/sigma 借鉴规则元数据，outline/outline 借鉴知识协作，restic/restic 可承接异地加密留存。未接入这些依赖。下一步用脱敏正反样本试跑候选规则，记录误报和审批，再上线。报告共享范围、正则运行超时、异步重查、WeLink 桥接调度和目标架构仍待确认或实现。下方为历史记录。
+
 本次更新版本：0.9.18-local（`j00983211` 和 `j00456121` 均为默认最高管理员；华为 UniPortal OAuth2 授权码流程已收敛为只填 ClientID/Client_Secret，正式回调为 `/authorize`；应用管理、审计、WeLink 分组隔离、本地连接器协议和 systemd 调度 MVP 已完成）。本轮把当前分组、演示/生产和分组设置收拢到一个“巡检管理”入口。
 
 - 版本：`0.9.18-local`

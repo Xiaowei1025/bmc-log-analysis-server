@@ -119,5 +119,38 @@ class ToolPublishTests(unittest.TestCase):
         self.assertFalse(logo_path.exists())
 
 
+    def test_case_draft_and_backup(self):
+        from scripts.snapshot import backup, verify
+        db = database.connection()
+        case = db.execute("INSERT INTO knowledge_cases(title,summary,created_by) VALUES ('fan-test','low rpm',?)", (self.user_id,)).lastrowid
+        db.commit()
+        db.close()
+        html = main.new_feature(make_request(self.user_id), case_id=case).body.decode()
+        self.assertIn('value="fan-test"', html)
+        self.assertIn('low rpm', html)
+        self.assertIn(f'value="{case}" selected', html)
+        root = Path(self.temp_dir.name)
+        (root / "data").mkdir()
+        database.DB_PATH.rename(root / "data/bmc_hub.db")
+        (root / "uploads/sample").write_bytes(b"sample")
+        with tempfile.TemporaryDirectory() as dest:
+            folder = Path(dest) / "backup"
+            backup(root.resolve(), folder.resolve())
+            (folder / "uploads/sample").write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                verify(folder)
+
+    def test_limits_and_health(self):
+        from unittest.mock import patch
+        self.assertTrue(main.health()["ok"])
+        path = main.UPLOAD_DIR / "test.log"
+        path.write_bytes(b"sample")
+        with patch("app.log_parser.MAX_EXTRACTED_BYTES", 3):
+            files = main.read_log_bundle(path)
+            self.assertTrue(files.incomplete)
+            self.assertFalse(files)
+
+
+
 if __name__ == "__main__":
     unittest.main()

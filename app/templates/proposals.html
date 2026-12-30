@@ -1,0 +1,26 @@
+{% extends "base.html" %}{% block content %}
+<section class="page-heading"><div><a class="back" href="/features">← 正式特征库</a>
+<h1>{{ '特征审核' if admin else '我的特征提交' }}</h1>
+<p>待审核 {{ items|selectattr('status','equalto','pending')|list|length }} 条 · 审核通过后用于新日志，历史报告可在特征详情重新检查。</p></div>
+<a class="button primary" href="/features/new">提交特征</a></section>
+{% if request.query_params.get('submitted') %}<p role="status" class="notice success">已收到你的特征。审核结果和修改建议会保留在这里。</p>{% endif %}
+{% for item in items %}{% set d=item.data %}
+<article class="panel glass" style="margin-block:16px;overflow-wrap:anywhere">
+<p class="eyebrow">{{ {'approved':'已通过','pending':'待审核','rejected':'已退回'}[item.status] }} · {{ item.username }} · {{ item.created_at }}</p>
+<h2>{{ d.title }}</h2><p>{{ severity_label(d.severity) }} · {{ d.description }}</p>
+<details {% if item.status=='pending' %}open{% endif %}><summary>查看诊断与规则 · {{ '全部满足' if d.match_mode=='all' else '任一满足' }}</summary>
+<p>诊断 · {{ d.diagnosis }}</p><p>建议 · {{ d.solution }}</p><p>关键词 · {{ d.keywords or '无' }}　标签 · {{ d.tags or '无' }}</p>
+{% for path,expr,regex in d.conditions %}<p>{{ '正则' if regex else '文本' }} · <code>{{ path }}</code> → <code style="white-space:pre-wrap">{{ expr }}</code></p>{% endfor %}
+{% for id in d.linked_case_ids %}<a class="button" href="/cases/{{ id }}">案例 #{{ id }}</a>{% endfor %}
+{% for id in d.sources + ([d.report_id] if d.report_id else []) %}<a class="button" href="/reports/{{ id }}">报告 #{{ id }}</a>{% endfor %}
+</details>
+{% if item.reviewer_name %}<p>{{ item.reviewer_name }} · {{ item.reviewed_at }} · {{ item.note or '已审核' }}</p>{% endif %}
+{% if item.status=='rejected' and item.author==user.id %}<a class="button" href="/proposals/{{ item.id }}/revise">修改再提交</a>{% endif %}
+{% if item.published %}<a class="button" href="/features/{{ item.published }}">查看正式特征</a>{% endif %}
+{% if admin and item.status=='pending' %}
+<form method="post" action="/proposals/{{ item.id }}/review" data-confirm="确认将此规则发布到团队特征库？" data-confirm-value="approved">
+{{ csrf_input(request) }}<label>审核意见<input name="note" required maxlength="1500" placeholder="退回时请说明需要补充的证据"></label>
+<div class="form-actions"><button class="button" name="decision" value="rejected">退回补充</button>
+<button class="button primary" name="decision" value="approved" formnovalidate>通过并发布</button></div></form>
+{% endif %}</article>{% else %}<p class="panel glass">暂无提交。可以从案例详情带入标题和摘要，再补充一条日志特征。</p>{% endfor %}
+{% endblock %}

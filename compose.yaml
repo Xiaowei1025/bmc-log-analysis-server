@@ -21,3 +21,4 @@ services:
       - ./data:/srv/bmc-hub/data
       - ./uploads:/srv/bmc-hub/uploads
     restart: unless-stopped
+    env_file: .env

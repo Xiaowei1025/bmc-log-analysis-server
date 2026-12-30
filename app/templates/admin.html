@@ -3,7 +3,7 @@
 {% block content %}
 <section class="page-hero compact-hero">
   <div><p class="eyebrow">仅管理员可见</p><h1>应用管理</h1><p>管理平台人员权限，查看登录和关键操作审计。密钥、Token 和日志正文不会显示在这里。</p></div>
-  <div class="hero-actions"><span class="status-chip success">最高管理员：{{ super_admin_ids|join('、') }}</span></div>
+  <div class="hero-actions"><a class="button primary" href="/proposals">审核特征</a><span class="status-chip success">最高管理员：{{ super_admin_ids|join('、') }}</span></div>
 </section>
 
 {% if request.query_params.get('notice') == 'permission_saved' %}<div class="notice success" role="status" data-transient>人员权限已更新。</div>{% endif %}
@@ -21,7 +21,7 @@
         <p class="muted">登录方式：{{ item.auth_provider or 'local' }} · 最近登录：{{ item.last_login_at or '尚未登录' }} · 创建：{{ item.created_at }}</p>
         {% if item.username|lower in super_admin_ids %}
         <p class="notice warning compact-notice">最高管理员账号，不能被其他管理员降权。</p>
-        {% else %}
+        {% elif item.role == 'admin' and not can_manage_admins %}<p>仅最高管理员可调整管理员权限</p>{% else %}
         <form method="post" action="/admin/users/{{ item.id }}/role" class="admin-role-form" data-pending-label="保存中…">
           {{ csrf_input(request) }}
           <label>权限<select name="role"><option value="contributor"{% if item.role == 'contributor' %} selected{% endif %}>贡献者</option><option value="reviewer"{% if item.role == 'reviewer' %} selected{% endif %}>审核者</option>{% if can_manage_admins %}<option value="admin"{% if item.role == 'admin' %} selected{% endif %}>管理员</option>{% endif %}</select></label>

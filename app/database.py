@@ -44,6 +44,17 @@ def init_db():
           created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
           FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE SET NULL
         );
+        CREATE TABLE IF NOT EXISTS feature_proposals (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, author INTEGER NOT NULL REFERENCES users(id),
+          payload TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+          reviewer INTEGER REFERENCES users(id), note TEXT NOT NULL DEFAULT '',
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP, reviewed_at TEXT,
+          published INTEGER REFERENCES cases(id) ON DELETE SET NULL
+        );
+        CREATE TABLE IF NOT EXISTS case_comments (
+          id INTEGER PRIMARY KEY, article INTEGER NOT NULL REFERENCES knowledge_cases(id) ON DELETE CASCADE,
+          author INTEGER NOT NULL REFERENCES users(id), body TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
         CREATE TABLE IF NOT EXISTS cases (
           id INTEGER PRIMARY KEY, title TEXT NOT NULL, symptom TEXT NOT NULL,
           diagnosis TEXT NOT NULL, solution TEXT NOT NULL, tags TEXT NOT NULL DEFAULT '',

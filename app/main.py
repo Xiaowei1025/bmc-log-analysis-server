@@ -1,3 +1,5 @@
+from contextlib import closing
+import sqlite3
 import json
 import os
 import re
@@ -83,7 +85,7 @@ HELP = {
     "reports.html": ("报告帮助", "可按文件名、上传人、处理状态和特征命中筛选报告。报告保存原始上传记录、自动命中特征和日志证据。"),
     "report_detail.html": ("报告详情帮助", "自动命中特征来自规则扫描。可直接以本报告为上下文询问 AI、沉淀特征或发布案例；关联不会复制或修改原始日志。"),
     "features.html": ("特征库帮助", "特征是可复用的问题判定规则。每条规则包含名称、严重程度、关键词、描述、建议和一个或多个日志条件。"),
-    "feature_form.html": ("编辑特征帮助", "页面会在当前浏览器自动保存未提交草稿。每次正式保存都会生成规则版本；编辑已有规则后，系统按新版本重新检查已完成报告，旧版本证据仍保留。"),
+    "feature_form.html": ("编辑特征帮助", "页面会在当前浏览器自动保存未提交草稿。新特征提交后请在特征库查看审核进度，退回后可修改再提交。管理员通过后才生成正式规则版本；编辑已有规则后，系统按新版本重新检查已完成报告，旧版本证据仍保留。"),
     "feature_detail.html": ("特征详情帮助", "此页展示特征的当前规则、来源复核和关联日志。创建者可按当前规则重新检查历史报告；删除特征不会删除已上传日志。"),
     "feature_assist.html": ("AI 复核帮助", "上传来源日志后，系统会从实际日志重新提取每一条规则条件的文件、行号和片段，再由 AI 提出确认问题。最终判断由维护人员完成。"),
     "knowledge_cases.html": ("案例库帮助", "案例可新建，也可导入已有的 Word、PowerPoint、Markdown 或文本资料后再校对发布。案例正文会参与智能问答检索，并可被特征规则引用。"),
@@ -126,7 +128,7 @@ def current_user(request: Request):
     if not user_id:
         return None
     db = connection()
-    user = db.execute("SELECT id, username, role, auth_provider, email, display_name FROM users WHERE id = ?", (user_id,)).fetchone()
+    user = db.execute("SELECT id, username, role, auth_provider, email, display_name, external_subject FROM users WHERE id = ?", (user_id,)).fetchone()
     db.close()
     return user
 
@@ -134,7 +136,7 @@ def current_user(request: Request):
 def configured_super_admin_employee_ids() -> set[str]:
     """Return the server-side highest-admin allowlist.
 
-    The company currently designates j00983211 and j00456121. An internal
+    The company currently designates j00983211. An internal
     deployment may replace the allowlist with OAUTH_SUPER_ADMIN_EMPLOYEE_IDS
     without exposing a setting in the browser.
     """
@@ -146,6 +148,8 @@ def configured_super_admin_employee_ids() -> set[str]:
 
 def is_super_admin_user(user) -> bool:
     if not user:
+        return False
+    if user["auth_provider"] == "local":
         return False
     candidates = {str(user["username"] or "").strip().casefold()}
     if "external_subject" in user.keys():
@@ -245,7 +249,7 @@ def can_review_features(user, feature=None) -> bool:
 
 
 def can_manage_feature(user, feature) -> bool:
-    return bool(user and (feature["created_by"] == user["id"] or has_role(user, "admin")))
+    return has_role(user, "admin")
 
 
 def can_access_report_source(user, report) -> bool:
@@ -506,8 +510,12 @@ def scan_features(db, files: dict[str, str]):
 def create_analysis(db, user_id: int, stored: Path, original_name: str):
     try:
         files = read_log_bundle(stored)
+        if not files:
+            raise ValueError("未读取到可分析文本，请检查压缩包格式、文件内容及大小限制")
         hits = scan_features(db, files)
         skill_result = run_bmc_skill(files, stored)
+        if getattr(files, "incomplete", False):
+            skill_result["warning"] = "部分日志超出解析限制或存在重名，结果仅覆盖已读取内容，请拆包核查。" + (skill_result["warning"] or "")
         summary = {
             "file_count": len(files),
             "match_count": len(hits),
@@ -604,18 +612,49 @@ def register(request: Request, username: str = Form(), password: str = Form()):
         db.close()
 
 
+@app.get("/healthz", include_in_schema=False)
+def health():
+    try:
+        db = connection()
+        try:
+            db.execute("SELECT id FROM analyses LIMIT 1").fetchone()
+        finally:
+            db.close()
+        if not os.access(UPLOAD_DIR, os.W_OK | os.X_OK):
+            raise OSError
+    except (OSError, sqlite3.Error):
+        raise HTTPException(503, "unavailable")
+    return {"ok": True}
+
+
+@app.exception_handler(401)
+async def login_required(request: Request, exc: HTTPException):
+    from fastapi.exception_handlers import http_exception_handler
+    path = request.url.path
+    if (request.method == "GET" and exc.detail == "请先登录"
+            and "text/html" in request.headers.get("accept", "")
+            and not path.startswith(("/api/", "/asset/", "/download/"))
+            and not path.endswith(("/stream", "/download", "/export.html"))):
+        target = _safe_next_path(path + ("?" + request.url.query if request.url.query else ""))
+        request.session["login_target"] = target if len(target.encode()) <= 1024 else "/"
+        return redirect("/login")
+    return await http_exception_handler(request, exc)
+
+
 @app.get("/login")
 def login_form(request: Request):
     error = None
     if request.query_params.get("oauth_error") or request.query_params.get("oidc_error"):
         error = "华为 UniPortal 登录未完成。请检查账号权限，或联系管理员核对 OAuth2 授权、Token、UserInfo 端点、回调地址和内网连通性。"
     notice = "已退出登录。" if request.query_params.get("notice") == "logged_out" else None
+    if not notice and request.session.get("login_target"):
+        notice = "请先登录，登录后将自动返回刚才选择的页面。"
     return page(request, "auth.html", mode="login", error=error, notice=notice)
 
 
 def _safe_next_path(value: str | None) -> str:
     """Only keep a local path so an IdP cannot turn login into an open redirect."""
-    if not value:
+    if not value or not value.startswith("/") or value.startswith("//") or "\\" in value or any(ord(c) < 32 for c in value):
         return "/"
     parsed = urllib.parse.urlsplit(value)
     if parsed.scheme or parsed.netloc or not value.startswith("/") or value.startswith("//"):
@@ -731,7 +770,7 @@ def oauth2_login(request: Request, next: str | None = None):
     if auth_provider_mode() == "local":
         return redirect("/login")
     try:
-        return _start_oauth2_session(request, next or "/")
+        return _start_oauth2_session(request, next or request.session.pop("login_target", "/"))
     except OAuth2Error:
         return redirect("/login?oauth_error=1")
 
@@ -797,11 +836,12 @@ def login(request: Request, username: str = Form(), password: str = Form()):
     db = connection(); user = db.execute("SELECT * FROM users WHERE username=?", (username.strip(),)).fetchone(); db.close()
     if not user or not verify_password(password, user["password_hash"]):
         return page(request, "auth.html", mode="login", error="用户名或密码不正确。")
+    target = _safe_next_path(request.session.get("login_target"))
     request.session.clear()
     request.session["user_id"] = user["id"]
     request.session["auth_provider"] = user["auth_provider"] if "auth_provider" in user.keys() else "local"
     request.session["csrf_token"] = secrets.token_urlsafe(32)
-    return redirect("/")
+    return redirect(target)
 
 
 @app.post("/logout")
@@ -825,10 +865,19 @@ def analyze_logs(request: Request, bundles: list[UploadFile] = File(...)):
     if not selected:
         return page(request, "logs.html", results=[], error="请选择至少一个日志文件。")
     db = connection(); results = []
-    for bundle in selected:
-        stored, original_name = save_upload(bundle, "logs")
-        results.append(create_analysis(db, user["id"], stored, original_name))
-    db.commit(); db.close()
+    try:
+        for bundle in selected:
+            try:
+                stored, original_name = save_upload(bundle, "logs")
+            except HTTPException as exc:
+                if exc.status_code != 413:
+                    raise
+                results.append({"status": "failed", "original_name": bundle.filename, "error": exc.detail})
+                continue
+            with db:
+                results.append(create_analysis(db, user["id"], stored, original_name))
+    finally:
+        db.close()
     return page(request, "logs.html", results=results, severity_label=severity_label)
 
 
@@ -1105,6 +1154,7 @@ def knowledge_case_detail(request: Request, knowledge_case_id: int):
     user = require_user(request)
     db = connection()
     knowledge_case = db.execute("SELECT k.*,u.username FROM knowledge_cases k JOIN users u ON u.id=k.created_by WHERE k.id=?", (knowledge_case_id,)).fetchone()
+    comments = db.execute("SELECT c.*,u.username FROM case_comments c JOIN users u ON u.id=c.author WHERE article=? ORDER BY c.id DESC", (knowledge_case_id,)).fetchall()
     reports = db.execute("SELECT a.* FROM case_log_links l JOIN analyses a ON a.id=l.analysis_id WHERE l.knowledge_case_id=? ORDER BY l.created_at DESC", (knowledge_case_id,)).fetchall()
     features = db.execute("SELECT c.* FROM feature_case_links l JOIN cases c ON c.id=l.case_id WHERE l.knowledge_case_id=? ORDER BY c.updated_at DESC", (knowledge_case_id,)).fetchall()
     imported_documents = db.execute(
@@ -1121,7 +1171,19 @@ def knowledge_case_detail(request: Request, knowledge_case_id: int):
         item = dict(imported_document)
         item["can_download_source"] = can_access_case_import_source(user, imported_document)
         documents.append(item)
-    return page(request, "knowledge_case_detail.html", knowledge_case=knowledge_case, reports=reports, features=features, imported_documents=documents, severity_label=severity_label, case_import_format_label=case_import_format_label)
+    return page(request, "knowledge_case_detail.html", knowledge_case=knowledge_case, comments=comments, reports=reports, features=features, imported_documents=documents, severity_label=severity_label, case_import_format_label=case_import_format_label)
+
+
+@app.post("/cases/{article}/comments")
+def comment_case(request: Request, article: int, body: str = Form()):
+    user = require_user(request)
+    if not 1 <= len(body.strip()) <= 1500:
+        raise HTTPException(400, "请输入 1 至 1500 字")
+    with closing(connection()) as db, db:
+        if not db.execute("SELECT 1 FROM knowledge_cases WHERE id=?", (article,)).fetchone():
+            raise HTTPException(404)
+        db.execute("INSERT INTO case_comments(article,author,body) VALUES(?,?,?)", (article,user["id"],body.strip()))
+    return redirect(f"/cases/{article}#discussion")
 
 
 @app.get("/requests")
@@ -1513,7 +1575,7 @@ def admin_update_user_role(request: Request, user_id: int, role: str = Form()):
     if is_super_admin_user(target):
         db.close()
         raise HTTPException(403, "最高管理员账号不能被其他管理员降权")
-    if role == "admin" and not is_super_admin_user(actor):
+    if (role == "admin" or target["role"] == "admin") and not is_super_admin_user(actor):
         db.close()
         raise HTTPException(403, "只有最高管理员可以设置新的管理员")
     db.execute("UPDATE users SET role=? WHERE id=?", (role, user_id))
@@ -1559,19 +1621,30 @@ def list_features(request: Request, q: str = ""):
 
 
 @app.get("/features/new")
-def new_feature(request: Request, report_id: int = 0):
+def new_feature(request: Request, report_id: int = 0, case_id: int = 0):
     user = require_user(request)
     db = connection()
     source_report = contextual_source_report(db, user, report_id)
     knowledge_cases = db.execute("SELECT id,title FROM knowledge_cases ORDER BY updated_at DESC LIMIT 100").fetchall()
+    source_case = db.execute("SELECT id,title,summary,body FROM knowledge_cases WHERE id=?", (case_id,)).fetchone()
     db.close()
-    return page(request, "feature_form.html", feature=None, conditions=[], knowledge_cases=knowledge_cases, linked_case_ids=[], source_report=source_report)
+    if case_id and not source_case:
+        raise HTTPException(404, "案例不存在")
+    if source_case:
+        knowledge_cases = [source_case] + [row for row in knowledge_cases if row["id"] != case_id]
+    return page(request, "feature_form.html", feature=None, conditions=[], knowledge_cases=knowledge_cases, source_case=source_case, linked_case_ids=[case_id] if case_id else [], source_report=source_report)
 
 
 def validate_feature(title, description, diagnosis, solution, patterns, expressions, flags):
     conditions = [(pattern.strip(), expression.strip(), str(index) in flags) for index, (pattern, expression) in enumerate(zip(patterns, expressions)) if pattern.strip() and expression.strip()]
     if not all([title.strip(), description.strip(), diagnosis.strip(), solution.strip(), conditions]):
         return None
+    for _, expression, regex in conditions:
+        if regex:
+            try:
+                re.compile(expression, re.IGNORECASE | re.MULTILINE)
+            except (re.error, OverflowError):
+                raise HTTPException(400, "正则表达式无效，请检查匹配条件")
     return conditions
 
 
@@ -1699,8 +1772,29 @@ def attach_feature_source_logs(db, feature_id: int, user_id: int, uploads: list[
     return analysis_ids
 
 
+def rejected_data(db, proposal_id, author):
+    row = db.execute("SELECT payload FROM feature_proposals WHERE id=? AND author=? AND status='rejected'",
+                     (proposal_id, author)).fetchone()
+    if not row:
+        raise HTTPException(404)
+    return json.loads(row["payload"])
+
+
+@app.get("/proposals/{proposal_id}/revise")
+def revise_proposal(request: Request, proposal_id: int):
+    user = require_user(request)
+    with closing(connection()) as db:
+        data = rejected_data(db, proposal_id, user["id"])
+        cases = db.execute("SELECT id,title FROM knowledge_cases ORDER BY updated_at DESC").fetchall()
+        report = contextual_source_report(db, user, data["report_id"])
+    conditions = [dict(file_pattern=p, expression=x, is_regex=r) for p,x,r in data["conditions"]]
+    return page(request, "feature_form.html", feature=dict(data, symptom=data["description"]),
+                revision=proposal_id, conditions=conditions, knowledge_cases=cases,
+                linked_case_ids=data["linked_case_ids"], source_report=report)
+
+
 @app.post("/features")
-def create_feature(request: Request, title: str = Form(), description: str = Form(), diagnosis: str = Form(), solution: str = Form(), keywords: str = Form(""), tags: str = Form(""), severity: str = Form("medium"), match_mode: str = Form("all"), file_patterns: list[str] = Form([]), expressions: list[str] = Form([]), regex_flags: list[str] = Form([]), knowledge_case_ids: list[int] = Form([]), report_id: int = Form(0), source_bundles: list[UploadFile] = File([])):
+def create_feature(request: Request, title: str = Form(), description: str = Form(), diagnosis: str = Form(), solution: str = Form(), keywords: str = Form(""), tags: str = Form(""), severity: str = Form("medium"), match_mode: str = Form("all"), file_patterns: list[str] = Form([]), expressions: list[str] = Form([]), regex_flags: list[str] = Form([]), knowledge_case_ids: list[int] = Form([]), report_id: int = Form(0), source_bundles: list[UploadFile] = File([]), revision: int = Form(0)):
     user = require_user(request); report_id = report_id if isinstance(report_id, int) else 0
     conditions = validate_feature(title, description, diagnosis, solution, file_patterns, expressions, regex_flags)
     if not conditions:
@@ -1711,15 +1805,57 @@ def create_feature(request: Request, title: str = Form(), description: str = For
         return page(request, "feature_form.html", feature=None, conditions=[], knowledge_cases=knowledge_cases, linked_case_ids=knowledge_case_ids, source_report=source_report, error="请完整填写问题信息，并至少提供一条有效日志条件。")
     db = connection()
     source_report = contextual_source_report(db, user, report_id)
-    feature_id, _ = save_feature(db, None, title, description, diagnosis, solution, keywords, tags, severity if severity in ("critical", "high", "medium", "low") else "medium", "any" if match_mode == "any" else "all", conditions, user["id"], knowledge_case_ids)
-    if source_report:
-        db.execute(
-            "INSERT OR IGNORE INTO feature_log_links (case_id,analysis_id,relation_type,linked_by) VALUES (?,?,?,?)",
-            (feature_id, source_report["id"], "manual", user["id"]),
-        )
-    analysis_ids = attach_feature_source_logs(db, feature_id, user["id"], source_bundles)
-    db.commit(); db.close()
-    return redirect(f"/features/{feature_id}/assist" if analysis_ids else f"/features/{feature_id}")
+    with closing(db), db:
+        sources = rejected_data(db, revision, user["id"])["sources"] if isinstance(revision, int) and revision else []
+        for upload in source_bundles:
+            if upload.filename:
+                stored, name = save_upload(upload, "logs")
+                sources.append(create_analysis(db, user["id"], stored, name)["id"])
+        payload = dict(title=title, description=description, diagnosis=diagnosis, solution=solution,
+                       keywords=keywords, tags=tags, severity=severity if severity in ("critical","high","medium","low") else "medium",
+                       match_mode="any" if match_mode == "any" else "all", conditions=conditions,
+                       linked_case_ids=knowledge_case_ids, sources=sources, report_id=report_id)
+        db.execute("INSERT INTO feature_proposals(author,payload) VALUES(?,?)", (user["id"], json.dumps(payload, ensure_ascii=False)))
+    return redirect("/proposals?submitted=1")
+
+
+@app.get("/proposals")
+def proposals(request: Request):
+    user = require_user(request)
+    admin = has_role(user, "admin")
+    with closing(connection()) as db:
+        rows = db.execute("""SELECT p.*,u.username,r.username reviewer_name FROM feature_proposals p
+            JOIN users u ON u.id=p.author LEFT JOIN users r ON r.id=p.reviewer
+            WHERE ? OR p.author=? ORDER BY p.status='pending' DESC,p.id DESC""", (admin,user["id"])).fetchall()
+    return page(request, "proposals.html", items=[dict(row) | {"data":json.loads(row["payload"])} for row in rows],
+                admin=admin, severity_label=severity_label, help_title="特征审核",
+                help_text="核对条件、案例和证据。只有管理员通过的规则才会参与新日志匹配。退回后按意见重新提交。")
+
+
+@app.post("/proposals/{proposal_id}/review")
+def decide_proposal(request: Request, proposal_id: int, decision: str = Form(), note: str = Form("")):
+    actor = require_admin(request)
+    if decision not in ("approved","rejected") or (decision == "rejected" and not note.strip()):
+        raise HTTPException(400, "退回时请填写修改建议")
+    with closing(connection()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT * FROM feature_proposals WHERE id=?", (proposal_id,)).fetchone()
+        if not row:
+            raise HTTPException(404)
+        if row["status"] != "pending":
+            raise HTTPException(409, "该提交已处理")
+        published = None
+        if decision == "approved":
+            data = json.loads(row["payload"])
+            sources, report_id = data.pop("sources"), data.pop("report_id")
+            published, _ = save_feature(db, None, user_id=row["author"], **data)
+            for source in sources:
+                db.execute("INSERT INTO feature_log_reviews(case_id,analysis_id,status,requested_by) VALUES(?,?,'pending',?)", (published,source,row["author"]))
+            if report_id:
+                db.execute("INSERT INTO feature_log_links(case_id,analysis_id,relation_type,linked_by) VALUES(?,?,'manual',?)", (published,report_id,row["author"]))
+        db.execute("""UPDATE feature_proposals SET reviewer=?,status=?,note=?,reviewed_at=CURRENT_TIMESTAMP,
+                   published=? WHERE id=?""", (actor["id"],decision,note.strip()[:1500],published,proposal_id))
+    return redirect("/proposals")
 
 
 @app.get("/features/{feature_id}")
@@ -1746,7 +1882,7 @@ def feature_detail(request: Request, feature_id: int, rechecked: int = 0, matche
 def edit_feature_form(request: Request, feature_id: int):
     user = require_user(request); db = connection(); feature = db.execute("SELECT * FROM cases WHERE id=?", (feature_id,)).fetchone(); conditions = db.execute("SELECT * FROM case_conditions WHERE case_id=?", (feature_id,)).fetchall(); knowledge_cases = db.execute("SELECT id,title FROM knowledge_cases ORDER BY updated_at DESC LIMIT 100").fetchall(); linked_case_ids = [item["knowledge_case_id"] for item in db.execute("SELECT knowledge_case_id FROM feature_case_links WHERE case_id=?", (feature_id,)).fetchall()]; db.close()
     if not feature: raise HTTPException(404)
-    if not can_manage_feature(user, feature): raise HTTPException(403, "仅创建者或管理员可以编辑特征")
+    if not can_manage_feature(user, feature): raise HTTPException(403, "仅管理员可以编辑特征")
     return page(request, "feature_form.html", feature=feature, conditions=conditions, knowledge_cases=knowledge_cases, linked_case_ids=linked_case_ids)
 
 
@@ -1754,7 +1890,7 @@ def edit_feature_form(request: Request, feature_id: int):
 def edit_feature(request: Request, feature_id: int, title: str = Form(), description: str = Form(), diagnosis: str = Form(), solution: str = Form(), keywords: str = Form(""), tags: str = Form(""), severity: str = Form("medium"), match_mode: str = Form("all"), file_patterns: list[str] = Form([]), expressions: list[str] = Form([]), regex_flags: list[str] = Form([]), knowledge_case_ids: list[int] = Form([]), source_bundles: list[UploadFile] = File([])):
     user = require_user(request); conditions = validate_feature(title, description, diagnosis, solution, file_patterns, expressions, regex_flags); db = connection(); feature = db.execute("SELECT * FROM cases WHERE id=?", (feature_id,)).fetchone()
     if not feature: db.close(); raise HTTPException(404)
-    if not can_manage_feature(user, feature): db.close(); raise HTTPException(403, "仅创建者或管理员可以编辑特征")
+    if not can_manage_feature(user, feature): db.close(); raise HTTPException(403, "仅管理员可以编辑特征")
     if not conditions:
         knowledge_cases = db.execute("SELECT id,title FROM knowledge_cases ORDER BY updated_at DESC LIMIT 100").fetchall(); db.close()
         return page(request, "feature_form.html", feature=feature, conditions=[], knowledge_cases=knowledge_cases, linked_case_ids=knowledge_case_ids, error="请完整填写问题信息，并至少提供一条有效日志条件。")
@@ -1774,7 +1910,7 @@ def recheck_feature(request: Request, feature_id: int):
     if not feature:
         db.close(); raise HTTPException(404)
     if not can_manage_feature(user, feature):
-        db.close(); raise HTTPException(403, "仅创建者或管理员可以重新检查特征")
+        db.close(); raise HTTPException(403, "仅管理员可以重新检查特征")
     refresh = refresh_feature_matches(db, feature_id, user["id"])
     db.commit(); db.close()
     return redirect(f"/features/{feature_id}?rechecked={refresh['rechecked']}&matched={refresh['matched']}&failed={len(refresh['failed'])}")
@@ -1876,8 +2012,8 @@ def update_feature_review(request: Request, feature_id: int, analysis_id: int, d
     feature = db.execute("SELECT created_by FROM cases WHERE id=?", (feature_id,)).fetchone()
     if not feature:
         db.close(); raise HTTPException(404)
-    if not can_review_features(user, feature):
-        db.close(); raise HTTPException(403, "仅特征创建者、审核者或管理员可以确认来源日志")
+    if not has_role(user, "admin"):
+        db.close(); raise HTTPException(403, "仅管理员可以确认来源日志")
     review = db.execute("SELECT 1 FROM feature_log_reviews WHERE case_id=? AND analysis_id=?", (feature_id, analysis_id)).fetchone()
     if not review:
         db.close(); raise HTTPException(404)
@@ -1896,7 +2032,7 @@ def update_feature_review(request: Request, feature_id: int, analysis_id: int, d
 def delete_feature(request: Request, feature_id: int):
     user = require_user(request); db = connection(); feature = db.execute("SELECT created_by FROM cases WHERE id=?", (feature_id,)).fetchone()
     if not feature: db.close(); raise HTTPException(404)
-    if not can_manage_feature(user, feature): db.close(); raise HTTPException(403, "仅创建者或管理员可以删除特征")
+    if not can_manage_feature(user, feature): db.close(); raise HTTPException(403, "仅管理员可以删除特征")
     db.execute("DELETE FROM cases WHERE id=?", (feature_id,)); db.commit(); db.close()
     return redirect("/features")
 
@@ -2021,7 +2157,7 @@ def ask_stream(request: Request, question: str = Form(""), conversation_id: int 
 def list_tools(request: Request, q: str = ""):
     require_user(request)
     db = connection(); value = "%" + q.strip() + "%"
-    tools = db.execute("SELECT t.*,u.username,v.version,v.downloads FROM tools t JOIN users u ON u.id=t.created_by LEFT JOIN tool_versions v ON v.id=(SELECT id FROM tool_versions WHERE tool_id=t.id ORDER BY created_at DESC LIMIT 1) WHERE t.name LIKE ? OR t.short_description LIKE ? GROUP BY t.id ORDER BY t.updated_at DESC", (value, value)).fetchall(); db.close()
+    tools = db.execute("SELECT t.*,u.username,v.version,(SELECT SUM(downloads) FROM tool_versions WHERE tool_id=t.id) AS downloads FROM tools t JOIN users u ON u.id=t.created_by LEFT JOIN tool_versions v ON v.id=(SELECT id FROM tool_versions WHERE tool_id=t.id ORDER BY created_at DESC,id DESC LIMIT 1) WHERE t.name LIKE ? OR t.short_description LIKE ? GROUP BY t.id ORDER BY t.updated_at DESC", (value, value)).fetchall(); db.close()
     return page(request, "tools.html", tools=tools, q=q)
 
 
@@ -2066,6 +2202,9 @@ def edit_tool(request: Request, tool_id: int, name: str = Form(), short_descript
     user = require_user(request); db = connection(); tool = get_tool(db, tool_id)
     if not tool: db.close(); raise HTTPException(404)
     if tool["created_by"] != user["id"]: db.close(); raise HTTPException(403, "仅工具作者可以修改介绍")
+    if not all((name.strip(), short_description.strip(), details.strip())):
+        db.close()
+        raise HTTPException(400, "名称、简介和说明不能为空")
     logo_path = tool["logo_path"]
     if logo and logo.filename: logo_path = str(save_upload(logo, "logos")[0])
     db.execute("UPDATE tools SET name=?,short_description=?,details=?,logo_path=?,updated_at=CURRENT_TIMESTAMP WHERE id=?", (name.strip(), short_description.strip(), details.strip(), logo_path, tool_id)); db.commit(); db.close()
@@ -2106,6 +2245,9 @@ def add_version(request: Request, tool_id: int, version: str = Form(), release_n
     user = require_user(request); db = connection(); tool = get_tool(db, tool_id)
     if not tool: db.close(); raise HTTPException(404)
     if tool["created_by"] != user["id"]: db.close(); raise HTTPException(403, "仅工具作者可以发布新版本")
+    if not version.strip() or not package.filename or package.size == 0:
+        db.close()
+        raise HTTPException(400, "请填写版本号并选择非空文件")
     file_path, file_name = save_upload(package, "tools")
     try:
         db.execute("INSERT INTO tool_versions (tool_id,version,release_notes,file_path,file_name,uploaded_by) VALUES (?,?,?,?,?,?)", (tool_id, version.strip(), release_notes.strip(), str(file_path), file_name, user["id"])); db.execute("UPDATE tools SET updated_at=CURRENT_TIMESTAMP WHERE id=?", (tool_id,)); db.commit()
@@ -2125,8 +2267,10 @@ def add_feedback(request: Request, tool_id: int, body: str = Form()):
 def download_tool(request: Request, version_id: int):
     user = require_user(request); db = connection(); version = db.execute("SELECT * FROM tool_versions WHERE id=?", (version_id,)).fetchone()
     if not version: db.close(); raise HTTPException(404)
+    if not Path(version["file_path"]).is_file():
+        db.close()
+        raise HTTPException(404, "文件不存在，请联系上传者")
     db.execute("UPDATE tool_versions SET downloads=downloads+1 WHERE id=?", (version_id,)); db.execute("INSERT INTO downloads (tool_version_id,user_id) VALUES (?,?)", (version_id, user["id"])); db.commit(); db.close()
-    if not Path(version["file_path"]).exists(): raise HTTPException(404, "文件不存在，请联系上传者")
     return FileResponse(version["file_path"], filename=version["file_name"])
 
 

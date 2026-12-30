@@ -77,7 +77,7 @@ OAUTH_USERINFO_URL=https://<Demo 指定的 UserInfo 路径>
 
 ## 登录后权限与应用管理
 
-UserInfo 返回的工号 `j00983211` 或 `j00456121` 默认映射为最高管理员。管理员登录后可从顶部“应用管理”进入 `/admin`：
+UserInfo 返回的工号 `j00983211` 默认映射为最高管理员。管理员登录后可从顶部“应用管理”进入 `/admin`：
 
 - 调整其他人员为贡献者或审核者；只有最高管理员可以授予新的管理员权限；
 - 最高管理员不能被其他管理员降权，管理员不能在网页上修改自己的权限；
@@ -91,7 +91,7 @@ UserInfo 返回的工号 `j00983211` 或 `j00456121` 默认映射为最高管理
 2. 在内网服务器写入受控 `.env`，先使用 `AUTH_PROVIDER=hybrid` 重启。
 3. 打开 `/auth/login`，确认跳转到固定 UniPortal 授权路径，URL 含 `response_type=code`、`state`、`code_challenge`，不含 Client Secret。
 4. W3 登录后确认回调 `/authorize`，不出现 404；错误 state、缺少 code、Token 失败都应回到受控登录错误页。
-5. 确认 UserInfo 工号映射正确，`j00983211` 和 `j00456121` 都获得 `admin`；普通用户不能访问 `/admin`。
+5. 确认 UserInfo 工号映射正确，`j00983211` 获得 `admin`；普通用户不能访问 `/admin`。
 6. 检查 SQLite 和日志：不得出现 access token 或 Client Secret，重复登录不得创建重复用户。
 7. 确认 HTTPS、Secure Cookie、反向代理转发头、回调域名和防火墙策略后，再把 `AUTH_PROVIDER` 切换为 `oauth2`。
 

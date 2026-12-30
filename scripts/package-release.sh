@@ -18,3 +18,4 @@ tar -C "$project_root" \
   --exclude='releases' --exclude='__pycache__' --exclude='*.pyc' \
   -czf "$archive" .
 printf 'Created %s\n' "$archive"
+  --exclude='.git' --exclude='deliverables' --exclude='output' --exclude='.env.*.local' \

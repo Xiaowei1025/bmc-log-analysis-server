@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>光学实验室 · 硬件运维工作台</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eff2f8;color:#152340;font:14px system-ui,sans-serif}header,main,footer{width:min(1460px,94%);margin:auto}header,footer,.row,label{display:flex;align-items:center;justify-content:space-between;gap:10px}header{height:82px}strong{font-size:18px}button,select,a{font:inherit;color:inherit;cursor:pointer;border:0;border-radius:12px;padding:9px 13px;background:#e9eef7;text-decoration:none}a,header button{background:white}button:hover,a:hover{filter:brightness(.96)}button.on{background:#195ded;color:white}main{display:grid;grid-template-columns:minmax(0,1fr) 325px;gap:18px}aside,#stage{border-radius:28px;overflow:hidden;box-shadow:0 12px 42px #1021450c}aside{padding:24px;background:#fff}h2{margin:0;font-size:19px}.presets{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:19px 0}label{margin-top:14px;font-weight:500}output{color:#165de3;font-variant-numeric:tabular-nums}input{width:100%;accent-color:#2465f5;cursor:pointer;margin:7px 0 0}input[type=checkbox]{width:18px;height:18px;margin:0}small,footer{color:#596983;font-size:13px}footer{padding:17px 0;flex-wrap:wrap}#stage{position:relative;isolation:isolate;min-height:590px;background:#174eba;color:white}canvas,#wall{position:absolute;inset:0;width:100%;height:100%}#wall{z-index:-2}#fx{z-index:-1}#nav,#lens{position:absolute;left:50%;transform:translateX(-50%);display:flex;align-items:center;justify-content:center;border-radius:44px;box-shadow:0 16px 29px -10px #02143c55,inset 0 1px 2px #ffffffab,inset 0 -1px 2px #ffffff75;text-shadow:0 2px 6px #08225666}#nav{top:6%;width:min(90%,480px);height:64px;padding:6px}#nav button{background:none;color:white;flex:1;font-weight:600;white-space:nowrap;padding:12px 0;text-shadow:inherit;z-index:1}#pill{position:absolute;left:6px;width:calc(25% - 3px);height:52px;border-radius:32px;background:#ffffff30;box-shadow:inset 0 1px 2px white,0 5px 14px #13265950;transition:transform .45s cubic-bezier(.2,1.45,.35,1)}
+#lens{top:34%;width:min(77%,390px);height:205px;flex-direction:column;cursor:grab;touch-action:none;user-select:none}#lens:active{cursor:grabbing}#lens b{font-size:clamp(29px,4vw,47px);letter-spacing:-1px;margin:8px 0}#lens span{font-size:12px;letter-spacing:3px}#lens em{font-style:normal;opacity:.9}#stage .bottom{position:absolute;bottom:4%;left:5%;right:5%;display:flex;justify-content:space-between;align-items:center;gap:6px;text-shadow:0 1px 5px #132959}#compare{background:#09285a99;border:1px solid #ffffff65;touch-action:none;user-select:none}#actions{display:flex;gap:6px;margin-top:22px}#actions button{flex:1}#theme{margin-top:18px;width:100%}.fallback #lens,.fallback #nav{background:#ffffff29;backdrop-filter:blur(9px)}
+@media(max-width:880px){main{grid-template-columns:1fr}#stage{min-height:455px}header{height:66px}header small{display:none}#lens{height:165px}#nav button{font-size:13px}.bottom{font-size:12px}}
+</style>
+<header><div><strong>光学实验室</strong>　<small>硬件运维工作台　/　外观预览</small></div><a href="/">返回工作台 ↗</a></header>
+<main><section id="stage">
+<canvas id="wall"></canvas><canvas id="fx"></canvas>
+<div id="nav"><i id="pill"></i><button>看板</button><button>日志分析</button><button>案例库</button><button>工具中心</button></div>
+<div id="lens"><span>OPERATIONS　/　01</span><b>运维看板</b><em>按住卡片拖动 · 移动指针改变光线</em></div>
+<div class="bottom"><span id="status">实时预览</span><button id="compare">按住看毛玻璃</button></div>
+</section>
+<aside><div class="row"><h2>玻璃材质</h2><button id="reset">重置</button></div>
+<div class="presets"></div><div id="controls"></div>
+<label>光源跟随指针<input type="checkbox" id="follow" checked></label>
+<select id="theme" aria-label="预览背景"><option>深海蓝 · 光带</option><option>晨曦紫 · 浅色</option><option>校准网格 · 观察折射</option></select>
+<div id="actions"><button id="copy" class="on">复制参数</button><button id="save">保存到本机</button></div></aside></main>
+<footer><span>试试把玻璃拖过光带或网格，观察边缘的弯曲。参数仅用于本页。</span><span id="notice" role="status"></span></footer>
+<script src="glass.js"></script></html>

@@ -6,11 +6,23 @@
   <link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/compat.css?v=0.7.4"><link rel="stylesheet" href="/static/auth-chat.css?v=0.9.1"><link rel="stylesheet" href="/static/interaction.css?v=0.9.1"><link rel="stylesheet" href="/static/workflow.css?v=0.9.0"><link rel="stylesheet" href="/static/llm-output.css?v=0.8.1"><link rel="stylesheet" href="/static/knowledge.css"><link rel="stylesheet" href="/static/case-editor.css?v=0.8.6"><link rel="stylesheet" href="/static/case-live-preview.css?v=0.8.3"><link rel="stylesheet" href="/static/tool-detail.css?v=0.8.6"><link rel="stylesheet" href="/static/case-import.css"><link rel="stylesheet" href="/static/feature-version.css"><link rel="stylesheet" href="/static/accessibility.css"><link rel="stylesheet" href="/static/admin.css?v=0.1.0">
   <script src="/static/llm_markdown.js?v=0.7.5"></script>
   <script src="/static/editor-media.js?v=0.2.0"></script>
+  <link rel="stylesheet" href="/static/document-bar.css">
+  <script type="module" src="/static/document-bar.js"></script>
   <script src="/static/chat_runtime.js?v=0.9.2"></script>
   <script src="/static/stream_runtime.js?v=0.8.1"></script>
   <script defer src="/static/browser_compat.js?v=0.7.4"></script>
 </head>
 <body><div class="ambient ambient-one"></div><div class="ambient ambient-two"></div>
+<div id="optics" aria-hidden="true"><canvas id="wall"></canvas><canvas id="fx"></canvas></div>
+<dialog id="material" aria-label="玻璃外观">
+  <div><strong>玻璃外观</strong><button type="button" id="close-material">完成</button></div>
+  <div class="presets"></div><div id="controls"></div>
+  <label>光源跟随指针<input type="checkbox" id="follow" checked></label>
+  <label>开启液态玻璃<input type="checkbox" id="use-glass" checked></label>
+  <div><button type="button" id="glass-reset">恢复默认</button><small id="glass-info"></small></div>
+</dialog>
+<link rel="stylesheet" href="/static/material.css">
+<script type="module" src="/static/glass.js?v=23"></script>
 <button class="nav-scrim" id="nav-scrim" type="button" aria-label="关闭主导航" hidden></button>
 <header class="topbar glass">
   <a class="brand" href="/"><span class="brand-mark">H</span><span>硬件运维工作台</span></a>

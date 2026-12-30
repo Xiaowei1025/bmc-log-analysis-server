@@ -89,6 +89,31 @@ class WorkflowInteractionTests(unittest.TestCase):
             source_bundles=[],
         )
         self.assertEqual(303, feature_response.status_code)
+        db = database.connection()
+        self.assertFalse(main.scan_features(db, {"a":"Fan"}))
+        pid = db.execute("SELECT id FROM feature_proposals").fetchone()[0]
+        admin = db.execute("INSERT INTO users(username,password_hash,role) VALUES('approver','x','admin')").lastrowid
+        db.commit()
+        self.assertIn("风扇告警", main.proposals(make_request(admin)).body.decode())
+        with self.assertRaises(main.HTTPException) as denied:
+            main.decide_proposal(make_request(self.user_id), pid, "approved", "")
+        self.assertEqual(403, denied.exception.status_code)
+        rejected = db.execute("INSERT INTO feature_proposals(author,payload) SELECT author,payload FROM feature_proposals WHERE id=?", (pid,)).lastrowid
+        db.commit()
+        main.decide_proposal(make_request(admin), rejected, "rejected", "补充")
+        html = main.revise_proposal(make_request(self.user_id), rejected).body.decode()
+        self.assertIn('action="/features"', html)
+        self.assertIn('value="Fan"', html)
+        self.assertIn('name="revision"', html)
+        self.assertFalse(main.scan_features(db, {"a":"Fan"}))
+        main.decide_proposal(make_request(admin), pid, "approved", "")
+        with self.assertRaises(main.HTTPException) as duplicate:
+            main.decide_proposal(make_request(admin), pid, "approved", "")
+        self.assertEqual(409, duplicate.exception.status_code)
+        hit = main.scan_features(db, {"a":"Fan"})[0]["feature"]
+        self.assertEqual(self.user_id, hit["created_by"])
+        self.assertFalse(main.can_manage_feature(main.current_user(make_request(self.user_id)), hit))
+        db.close()
         case_response = main.create_knowledge_case(
             make_request(self.user_id),
             title="风扇告警排查案例",
@@ -100,6 +125,9 @@ class WorkflowInteractionTests(unittest.TestCase):
         )
         self.assertEqual(303, case_response.status_code)
         db = database.connection()
+        article = db.execute("SELECT id FROM knowledge_cases").fetchone()[0]
+        main.comment_case(make_request(self.user_id), article, "补充验证")
+        self.assertIn("补充验证", main.knowledge_case_detail(make_request(self.user_id), article).body.decode())
         self.assertEqual(
             1,
             db.execute("SELECT COUNT(*) FROM feature_log_links WHERE analysis_id=?", (self.report_id,)).fetchone()[0],

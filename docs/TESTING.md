@@ -36,7 +36,7 @@ git diff --check
 10. 在 `1011 × 837` 和 `773 × 837` 视口下检查无横向溢出，并查看浏览器控制台没有错误或警告。
 11. IDaaS 灰度验收使用 `AUTH_PROVIDER=hybrid`：确认登录页出现 OAuth2 入口，授权跳转使用 `response_type=code` + PKCE 且地址不含密钥和 `nonce`；普通/审核/管理员测试账号分别完成 Token 换取、UserInfo 身份映射、幂等登录、角色限制和退出。再用错误 state、过期授权码、Token 失败、UserInfo 不可达和缺少稳定用户 ID 验证统一回登录页，不显示敏感错误。不得以 ID Token、OIDC Discovery、JWKS 或 issuer/audience 校验作为验收条件。
 12. WeLink P0 验收：用两个普通账号分别创建个人空间和共享分组，确认来源/接收方/运行/报告/问答只显示当前分组；问答历史切换分组后不可见，跨分组重命名返回 404；非成员直接提交问题状态或行动项 ID 返回 404/403。开启 `WELINK_CONNECTOR_ENABLED=1` 后配对设备，验证一次性令牌、心跳、任务租约、幂等领取、结果回写和撤销；运行 `.venv312/bin/python -m app.welink_scheduler` 两次，确认同一分钟只产生一个定时任务。真实 CLI 只能在公司授权测试群执行。
-13. OAuth2 生产验收：只配置 `OAUTH_CLIENT_ID`/`OAUTH_CLIENT_SECRET` 与生产 `APP_BASE_URL`，确认 `/auth/login` 跳转 UniPortal 固定授权路径且 URL 不含 Secret；W3 完成后必须回调 `/authorize` 而不是 404。配置 `AUTH_PROVIDER=oauth2` 后登录页只能看到华为工号入口；使用 `j00983211` 和 `j00456121` 分别登录，两者都应成为最高管理员，普通账号不得看到 `/admin` 导航或访问应用管理。管理员调整贡献者/审核者权限后重新登录验证权限；应用管理中的审计应记录成功/失败登录、退出、权限修改和关键写操作，但不得出现密码、Client Secret、access token 或表单正文。
+13. OAuth2 生产验收：只配置 `OAUTH_CLIENT_ID`/`OAUTH_CLIENT_SECRET` 与生产 `APP_BASE_URL`，确认 `/auth/login` 跳转 UniPortal 固定授权路径且 URL 不含 Secret；W3 完成后必须回调 `/authorize` 而不是 404。配置 `AUTH_PROVIDER=oauth2` 后登录页只能看到华为工号入口；使用 `j00983211` 登录，应成为最高管理员，普通账号不得看到 `/admin` 导航或访问应用管理。管理员调整贡献者/审核者权限后重新登录验证权限；应用管理中的审计应记录成功/失败登录、退出、权限修改和关键写操作，但不得出现密码、Client Secret、access token 或表单正文。
 
 验收过程中不要点击真实生产桥接、真实 WeLink 群发送或删除重要业务数据；生产验收应使用已授权的测试群和可回滚数据。
 
